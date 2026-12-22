@@ -25,6 +25,8 @@ install_packages() {
 fetch_code() {
     mkdir -p "$APP_DIR/frontend"
     if [ -d "$BACKEND/.git" ]; then
+        # The folder belongs to www-data after the first run.
+        git config --global --add safe.directory "$BACKEND"
         git -C "$BACKEND" pull --ff-only
     else
         git clone "$REPO" "$BACKEND"
@@ -79,7 +81,7 @@ stdout_logfile=/var/log/coderr.log
 redirect_stderr=true
 CONF
     # The supervisor daemon is not always started right after installation.
-    systemctl enable --now supervisor 2>/dev/null || service supervisor start
+    systemctl enable --now supervisor 2>/dev/null || service supervisor start || true
     sleep 2
     supervisorctl reread
     supervisorctl update
