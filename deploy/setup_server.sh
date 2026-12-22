@@ -78,6 +78,9 @@ autorestart=true
 stdout_logfile=/var/log/coderr.log
 redirect_stderr=true
 CONF
+    # The supervisor daemon is not always started right after installation.
+    systemctl enable --now supervisor 2>/dev/null || service supervisor start
+    sleep 2
     supervisorctl reread
     supervisorctl update
     supervisorctl restart coderr
