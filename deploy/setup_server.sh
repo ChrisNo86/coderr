@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# One-time (and repeatable) setup of the Coderr demo on an Ubuntu/Debian VM:
+# Nginx serves the frontend and proxies /api/ and /admin/ to Gunicorn,
+# Supervisor keeps Gunicorn running, Let's Encrypt provides HTTPS.
+#
+# Usage on the server (as root):
+#   bash setup_server.sh <domain> <letsencrypt-email>
+# The frontend files must be uploaded to /var/www/coderr/frontend first.
+set -euo pipefail
+
+DOMAIN="${1:?Domain missing, e.g. christian-noack.developerakademie.org}"
+EMAIL="${2:?E-mail for Letsencrypt e-mail missing}"
+APP_DIR=/var/www/coderr
+BACKEND="$APP_DIR/backend"
+VENV="$APP_DIR/venv"
+ENV_FILE=/etc/coderr.env
+REPO=https://github.com/ChrisNo86/coderr.git
+
+install_packages() {
+    apt-get update
+    apt-get install -y python3-venv python3-pip nginx supervisor git \
+        certbot python3-certbot-nginx
+}
+
+fetch_code() {
+    mkdir -p "$APP_DIR/frontend"
+    if [ -d "$BACKEND/.git" ]; then
+        git -C "$BACKEND" pull --ff-only
+    else
+        git clone "$REPO" "$BACKEND"
+    fi
+    python3 -m venv "$VENV"
+    "$VENV/bin/pip" install --upgrade pip
+    "$VENV/bin/pip" install -r "$BACKEND/requirements.txt"
+}
+
+write_env_file() {
+    if [ ! -f "$ENV_FILE" ]; then
+        local secret
+        secret="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_urlsafe(50))')"
+        cat > "$ENV_FILE" <<ENV
+DJANGO_SECRET_KEY=$secret
+DJANGO_DEBUG=False
+DJANGO_ALLOWED_HOSTS=$DOMAIN
+CORS_ALLOWED_ORIGINS=https://$DOMAIN
+ENV
+    fi
+    # Gunicorn runs as www-data and must be able to read the settings.
+    chown root:www-data "$ENV_FILE"
+    chmod 640 "$ENV_FILE"
+    cat > "$APP_DIR/manage.sh" <<SCRIPT
+#!/usr/bin/env bash
+# Runs manage.py with the production environment.
+set -a; . $ENV_FILE; set +a
+cd $BACKEND && exec $VENV/bin/python manage.py "\$@"
+SCRIPT
+    chmod 700 "$APP_DIR/manage.sh"
+}
+
+prepare_django() {
+    "$APP_DIR/manage.sh" migrate --noinput
+    "$APP_DIR/manage.sh" create_guest_users
+    "$APP_DIR/manage.sh" seed_demo_data
+    "$APP_DIR/manage.sh" collectstatic --noinput
+    mkdir -p "$BACKEND/media"
+    chown -R www-data:www-data "$BACKEND/db.sqlite3" "$BACKEND/media"
+    chown www-data:www-data "$BACKEND"
+}
+
+configure_supervisor() {
+    cat > /etc/supervisor/conf.d/coderr.conf <<CONF
+[program:coderr]
+command=/bin/bash -c 'set -a; . $ENV_FILE; set +a; exec $VENV/bin/gunicorn core.wsgi:application --bind 127.0.0.1:8000 --workers 3'
+directory=$BACKEND
+user=www-data
+autostart=true
+autorestart=true
+stdout_logfile=/var/log/coderr.log
+redirect_stderr=true
+CONF
+    supervisorctl reread
+    supervisorctl update
+    supervisorctl restart coderr
+}
+
+configure_nginx() {
+    cat > /etc/nginx/sites-available/coderr <<NGINX
+server {
+    listen 80;
+    server_name $DOMAIN;
+    client_max_body_size 10M;
+
+    root $APP_DIR/frontend;
+    index index.html;
+
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+
+    location ~ ^/(api|admin)/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location /static/ {
+        alias $BACKEND/staticfiles/;
+    }
+
+    location /media/ {
+        alias $BACKEND/media/;
+    }
+}
+NGINX
+    ln -sf /etc/nginx/sites-available/coderr /etc/nginx/sites-enabled/coderr
+    rm -f /etc/nginx/sites-enabled/default
+    nginx -t
+    systemctl reload nginx
+}
+
+enable_https() {
+    certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos \
+        -m "$EMAIL" --redirect
+}
+
+install_packages
+fetch_code
+write_env_file
+prepare_django
+configure_supervisor
+configure_nginx
+enable_https
+echo "Done: https://$DOMAIN"
