@@ -117,6 +117,11 @@ server {
     root $APP_DIR/frontend;
     index index.html;
 
+    # Never serve hidden files such as .git
+    location ~ /\. {
+        deny all;
+    }
+
     location / {
         try_files \$uri \$uri/ =404;
     }
@@ -137,6 +142,8 @@ server {
     }
 }
 NGINX
+    # Nginx (www-data) must be able to read the uploaded frontend files.
+    chmod -R u=rwX,go=rX "$APP_DIR/frontend"
     ln -sf /etc/nginx/sites-available/coderr /etc/nginx/sites-enabled/coderr
     rm -f /etc/nginx/sites-enabled/default
     nginx -t
