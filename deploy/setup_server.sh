@@ -121,7 +121,8 @@ NGINX
     ln -sf /etc/nginx/sites-available/coderr /etc/nginx/sites-enabled/coderr
     rm -f /etc/nginx/sites-enabled/default
     nginx -t
-    systemctl reload nginx
+    # Some VMs run without systemd, so reload Nginx directly.
+    nginx -s reload 2>/dev/null || service nginx reload || nginx
 }
 
 enable_https() {
