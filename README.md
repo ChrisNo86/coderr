@@ -194,6 +194,7 @@ creates once:
 | `DJANGO_DEBUG` | `False` in production |
 | `DJANGO_ALLOWED_HOSTS` | Domain of the server |
 | `CORS_ALLOWED_ORIGINS` | Frontend origin(s), comma separated |
+| `DJANGO_PBKDF2_ITERATIONS` | Password hash rounds; the script sets 30000 because the demo VM has very little CPU time (Django's default applies when unset) |
 
 Management commands with these settings: `/var/www/coderr/manage.sh <command>`.
 

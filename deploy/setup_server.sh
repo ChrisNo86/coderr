@@ -47,6 +47,9 @@ DJANGO_ALLOWED_HOSTS=$DOMAIN
 CORS_ALLOWED_ORIGINS=https://$DOMAIN
 ENV
     fi
+    # The demo VM has very little CPU time: fewer hash rounds keep logins fast.
+    grep -q '^DJANGO_PBKDF2_ITERATIONS=' "$ENV_FILE" \
+        || echo "DJANGO_PBKDF2_ITERATIONS=30000" >> "$ENV_FILE"
     # Gunicorn runs as www-data and must be able to read the settings.
     chown root:www-data "$ENV_FILE"
     chmod 640 "$ENV_FILE"
