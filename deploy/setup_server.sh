@@ -89,11 +89,30 @@ CONF
 }
 
 configure_nginx() {
+    local cert_dir="/etc/letsencrypt/live/$DOMAIN"
     cat > /etc/nginx/sites-available/coderr <<NGINX
+# Plain HTTP: certificate renewal and redirect to HTTPS
 server {
     listen 80;
     server_name $DOMAIN;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
+}
+
+# HTTPS: frontend, API, admin, static and media files
+server {
+    listen 443 ssl http2;
+    server_name $DOMAIN;
     client_max_body_size 10M;
+
+    ssl_certificate $cert_dir/fullchain.pem;
+    ssl_certificate_key $cert_dir/privkey.pem;
 
     root $APP_DIR/frontend;
     index index.html;
@@ -106,7 +125,7 @@ server {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host \$host;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto https;
     }
 
     location /static/ {
@@ -126,8 +145,14 @@ NGINX
 }
 
 enable_https() {
-    certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos \
-        -m "$EMAIL" --redirect
+    # The Developer Akademie VM already comes with a certificate.
+    if [ -d "/etc/letsencrypt/live/$DOMAIN" ]; then
+        echo "Using existing certificate for $DOMAIN"
+        return
+    fi
+    certbot certonly --webroot -w /var/www/html -d "$DOMAIN" \
+        --non-interactive --agree-tos -m "$EMAIL"
+    nginx -s reload 2>/dev/null || service nginx reload
 }
 
 install_packages
@@ -135,6 +160,6 @@ fetch_code
 write_env_file
 prepare_django
 configure_supervisor
-configure_nginx
 enable_https
+configure_nginx
 echo "Done: https://$DOMAIN"
