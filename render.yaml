@@ -1,0 +1,38 @@
+# Render Blueprint for the Coderr demo deployment.
+# Backend: Django web service (free plan). Its SQLite database lives on the
+# ephemeral disk, so it is rebuilt with guest and demo data on every start.
+# Frontend: static site from the separate (private) repository coderr-frontend.
+services:
+  - type: web
+    name: coderr-api-chrisno86
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    startCommand: >-
+      python manage.py migrate --noinput &&
+      python manage.py create_guest_users &&
+      python manage.py seed_demo_data &&
+      gunicorn core.wsgi:application --bind 0.0.0.0:$PORT
+    healthCheckPath: /api/base-info/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://coderr-chrisno86.onrender.com
+
+  - type: web
+    name: coderr-chrisno86
+    runtime: static
+    repo: https://github.com/ChrisNo86/coderr-frontend
+    branch: main
+    staticPublishPath: .
+    buildCommand: ""
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
